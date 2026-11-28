@@ -1,35 +1,67 @@
 package passwords
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"fmt"
+	"io"
 	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
 )
 
+// MaxLength is the maximum number of Unicode code points in a password.
 const MaxLength = 128
 
+const (
+	argon2idSaltLength = 16
+	argon2idKeyLength  = 32
+	argon2idMemoryKiB  = 19 * 1024
+	argon2idIterations = 2
+	argon2idLanes      = 1
+)
+
+// Hash returns a salted Argon2id hash of password, or an error if the password
+// exceeds MaxLength or a salt cannot be generated.
 func Hash(password string) (string, error) {
 	if utf8.RuneCountInString(password) > MaxLength {
 		return "", fmt.Errorf("password must not exceed %d characters", MaxLength)
 	}
-	passwordHash := sha256.Sum256([]byte(password))
-	return hex.EncodeToString(passwordHash[:]), nil
+	salt := make([]byte, argon2idSaltLength)
+	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
+		return "", fmt.Errorf("generate password salt: %w", err)
+	}
+	key := argon2.IDKey([]byte(password), salt, argon2idIterations, argon2idMemoryKiB, argon2idLanes, argon2idKeyLength)
+	return encodeArgon2idHash(argon2idHash{
+		version:     argon2.Version,
+		memoryKiB:   argon2idMemoryKiB,
+		iterations:  argon2idIterations,
+		parallelism: argon2idLanes,
+		salt:        salt,
+		derivedKey:  key,
+	}), nil
 }
 
+// Verify reports whether password matches an Argon2id or legacy SHA-256 hash.
+// Passwords exceeding MaxLength and malformed or unsupported hashes are rejected.
 func Verify(password, encodedHash string) bool {
 	if utf8.RuneCountInString(password) > MaxLength {
 		return false
 	}
-	expectedHash, ok := decodeLegacyHash(encodedHash)
-	if !ok {
+	if expectedHash, ok := decodeLegacyHash(encodedHash); ok {
+		candidateHash := sha256.Sum256([]byte(password))
+		return subtle.ConstantTimeCompare(candidateHash[:], expectedHash) == 1
+	}
+	passwordHash, ok := parseArgon2idHash(encodedHash)
+	if !ok || passwordHash.version != argon2.Version {
 		return false
 	}
-	candidateHash := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(candidateHash[:], expectedHash) == 1
+	candidateKey := argon2.IDKey([]byte(password), passwordHash.salt, passwordHash.iterations, passwordHash.memoryKiB, passwordHash.parallelism, uint32(len(passwordHash.derivedKey)))
+	return subtle.ConstantTimeCompare(candidateKey, passwordHash.derivedKey) == 1
 }
 
+// NeedsRehash currently reports that no stored hash needs rehashing.
 func NeedsRehash(string) bool {
 	return false
 }
