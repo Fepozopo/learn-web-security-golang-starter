@@ -15,6 +15,7 @@ import (
 const MaxLength = 128
 
 const (
+	argon2idVersion    = argon2.Version
 	argon2idSaltLength = 16
 	argon2idKeyLength  = 32
 	argon2idMemoryKiB  = 19 * 1024
@@ -34,7 +35,7 @@ func Hash(password string) (string, error) {
 	}
 	key := argon2.IDKey([]byte(password), salt, argon2idIterations, argon2idMemoryKiB, argon2idLanes, argon2idKeyLength)
 	return encodeArgon2idHash(argon2idHash{
-		version:     argon2.Version,
+		version:     argon2idVersion,
 		memoryKiB:   argon2idMemoryKiB,
 		iterations:  argon2idIterations,
 		parallelism: argon2idLanes,
@@ -61,7 +62,16 @@ func Verify(password, encodedHash string) bool {
 	return subtle.ConstantTimeCompare(candidateKey, passwordHash.derivedKey) == 1
 }
 
-// NeedsRehash currently reports that no stored hash needs rehashing.
-func NeedsRehash(string) bool {
-	return false
+// NeedsRehash reports whether a valid encoded hash differs from the current
+// Argon2id policy. Malformed hashes are not eligible for rehashing.
+func NeedsRehash(encodedHash string) bool {
+	if _, ok := decodeLegacyHash(encodedHash); ok {
+		return true
+	}
+	hash, ok := parseArgon2idHash(encodedHash)
+	return ok && (hash.version != argon2idVersion ||
+		hash.memoryKiB != argon2idMemoryKiB ||
+		hash.iterations != argon2idIterations ||
+		hash.parallelism != argon2idLanes ||
+		len(hash.derivedKey) != argon2idKeyLength)
 }

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -95,6 +96,11 @@ func (handler *authHandler) Login(responseWriter http.ResponseWriter, request *h
 		return
 	}
 
+	if err := handler.upgradePasswordHash(request.Context(), user, password); err != nil {
+		handler.internalError(responseWriter, request, err)
+		return
+	}
+
 	challengeToken := totpLoginChallengeToken(request)
 	if err := handler.mfa.DeleteChallenge(request.Context(), challengeToken); err != nil {
 		handler.internalError(responseWriter, request, err)
@@ -129,6 +135,18 @@ func (handler *authHandler) Login(responseWriter http.ResponseWriter, request *h
 		clearTOTPLoginChallengeCookie(responseWriter)
 	}
 	http.Redirect(responseWriter, request, returnTo, http.StatusFound)
+}
+
+// upgradePasswordHash replaces a verified password's stale hash with the current policy.
+func (handler *authHandler) upgradePasswordHash(ctx context.Context, user accounts.User, password string) error {
+	if !passwords.NeedsRehash(user.PasswordHash) {
+		return nil
+	}
+	hash, err := passwords.Hash(password)
+	if err != nil {
+		return err
+	}
+	return handler.accounts.UpdatePasswordHash(ctx, user.ID, user.PasswordHash, hash)
 }
 
 func (handler *authHandler) SignupPage(responseWriter http.ResponseWriter, request *http.Request) {

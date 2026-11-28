@@ -32,10 +32,10 @@ VALUES (?, ?, 'customer', ?)
 ON CONFLICT(email) DO NOTHING
 RETURNING id;
 
--- name: UpdateUserPasswordHash :exec
+-- name: UpdateUserPasswordHash :execrows
 UPDATE users
-SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
-WHERE id = ?;
+SET password_hash = sqlc.arg(new_password_hash), updated_at = CURRENT_TIMESTAMP
+WHERE id = sqlc.arg(id) AND password_hash = sqlc.arg(previous_password_hash);
 
 -- name: UpdateUserEmail :one
 UPDATE OR IGNORE users

@@ -127,9 +127,17 @@ func (store *Store) CreateCustomer(ctx context.Context, email, displayName, pass
 	return user, nil
 }
 
-func (store *Store) UpdatePasswordHash(ctx context.Context, userID int64, passwordHash string) error {
-	if err := store.queries.UpdateUserPasswordHash(ctx, dbgen.UpdateUserPasswordHashParams{PasswordHash: passwordHash, ID: userID}); err != nil {
+// UpdatePasswordHash replaces the previously verified hash if it has not changed.
+// It returns an error if the update fails or the stored hash no longer matches.
+func (store *Store) UpdatePasswordHash(ctx context.Context, userID int64, previousHash, newHash string) error {
+	updated, err := store.queries.UpdateUserPasswordHash(ctx, dbgen.UpdateUserPasswordHashParams{
+		ID: userID, PreviousPasswordHash: previousHash, NewPasswordHash: newHash,
+	})
+	if err != nil {
 		return fmt.Errorf("update password hash: %w", err)
+	}
+	if updated == 0 {
+		return errors.New("update password hash: stored hash changed")
 	}
 	return nil
 }
