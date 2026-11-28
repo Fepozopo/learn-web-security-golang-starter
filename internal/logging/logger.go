@@ -40,7 +40,8 @@ func (logger *Logger) Event(eventName string, fields map[string]any) error {
 	}
 	for key, value := range fields {
 		switch key {
-		case "sessionId", "resetToken", "resetLink", "secret", "adminNotes", "storagePath":
+		case "sessionId", "resetToken", "resetLink", "secret", "adminNotes", "storagePath",
+			"email", "shippingName", "shippingAddress", "shippingCity", "shippingRegion", "shippingPostalCode", "originalName":
 			record[key] = "[REDACTED]"
 		default:
 			record[key] = value

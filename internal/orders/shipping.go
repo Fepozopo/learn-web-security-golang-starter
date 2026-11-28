@@ -8,6 +8,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/storage"
 )
 
+// ShippingDetails contains the recipient and address for an order.
 type ShippingDetails struct {
 	Name       string `json:"name"`
 	Address    string `json:"address"`
@@ -16,6 +17,7 @@ type ShippingDetails struct {
 	PostalCode string `json:"postalCode"`
 }
 
+// serializedShippingDetails distinguishes absent or null fields from empty strings.
 type serializedShippingDetails struct {
 	Name       *string `json:"name"`
 	Address    *string `json:"address"`
@@ -24,17 +26,28 @@ type serializedShippingDetails struct {
 	PostalCode *string `json:"postalCode"`
 }
 
-func EncryptShippingDetails(details ShippingDetails, _ *storage.Keyring) (string, error) {
+// EncryptShippingDetails serializes details and encrypts them with the active key.
+func EncryptShippingDetails(details ShippingDetails, keyring *storage.Keyring) (string, error) {
 	plaintext, err := json.Marshal(details)
 	if err != nil {
 		return "", fmt.Errorf("serialize shipping details: %w", err)
 	}
-	return string(plaintext), nil
+	encrypted, err := keyring.Encrypt(plaintext)
+	if err != nil {
+		return "", fmt.Errorf("encrypt shipping details: %w", err)
+	}
+	return encrypted, nil
 }
 
-func DecryptShippingDetails(serialized string, _ *storage.Keyring) (ShippingDetails, error) {
+// DecryptShippingDetails authenticates and parses the encrypted shipping details.
+// It returns an error if decryption fails or any field is missing or malformed.
+func DecryptShippingDetails(serialized string, keyring *storage.Keyring) (ShippingDetails, error) {
+	plaintext, err := keyring.Decrypt(serialized)
+	if err != nil {
+		return ShippingDetails{}, fmt.Errorf("decrypt shipping details: %w", err)
+	}
 	var details serializedShippingDetails
-	if err := json.Unmarshal([]byte(serialized), &details); err != nil || details.Name == nil || details.Address == nil || details.City == nil || details.Region == nil || details.PostalCode == nil {
+	if err := json.Unmarshal(plaintext, &details); err != nil || details.Name == nil || details.Address == nil || details.City == nil || details.Region == nil || details.PostalCode == nil {
 		return ShippingDetails{}, errors.New("invalid shipping details")
 	}
 	return ShippingDetails{

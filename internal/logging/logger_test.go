@@ -24,6 +24,9 @@ func TestEventRedactsSensitiveFields(t *testing.T) {
 	fields := map[string]any{
 		"sessionId": "session", "resetToken": "token", "resetLink": "link",
 		"secret": nil, "adminNotes": 42, "storagePath": "/private/file",
+		"email": "buyer@example.com", "shippingName": "Buyer", "shippingAddress": "1 Main St",
+		"shippingCity": "Town", "shippingRegion": "CA", "shippingPostalCode": "12345", "originalName": "private.pdf",
+		"userId": "user-1", "orderId": "order-1", "contentType": "application/pdf",
 		"SessionId": "different case", "nested": map[string]any{"secret": "nested value"},
 	}
 	if err := logger.Event("example", fields); err != nil {
@@ -37,13 +40,14 @@ func TestEventRedactsSensitiveFields(t *testing.T) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatalf("Unmarshal(%q): %v", data, err)
 	}
-	for _, key := range []string{"sessionId", "resetToken", "resetLink", "secret", "adminNotes", "storagePath"} {
+	for _, key := range []string{"sessionId", "resetToken", "resetLink", "secret", "adminNotes", "storagePath", "email", "shippingName", "shippingAddress", "shippingCity", "shippingRegion", "shippingPostalCode", "originalName"} {
 		if got := record[key]; got != "[REDACTED]" {
 			t.Errorf("record[%q] = %v, want [REDACTED]", key, got)
 		}
 	}
 	for key, want := range map[string]any{
 		"event": "example", "SessionId": "different case", "nested": map[string]any{"secret": "nested value"},
+		"userId": "user-1", "orderId": "order-1", "contentType": "application/pdf",
 	} {
 		if got := record[key]; !reflect.DeepEqual(got, want) {
 			t.Errorf("record[%q] = %#v, want %#v", key, got, want)
