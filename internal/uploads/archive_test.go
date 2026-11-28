@@ -3,11 +3,25 @@ package uploads
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// archiveTestKeyring provides reversible test payloads without relying on encryption internals.
+type archiveTestKeyring struct{}
+
+// Encrypt encodes document contents for archive tests.
+func (archiveTestKeyring) Encrypt(contents []byte) (string, error) {
+	return base64.StdEncoding.EncodeToString(contents), nil
+}
+
+// Decrypt decodes payloads produced by the archive test keyring.
+func (archiveTestKeyring) Decrypt(payload string) ([]byte, error) {
+	return base64.StdEncoding.DecodeString(payload)
+}
 
 // TestIsInsideDirectory checks strict lexical containment, including sibling prefixes.
 func TestIsInsideDirectory(t *testing.T) {
@@ -68,7 +82,7 @@ func TestExtractTaxDocumentArchiveRejectsUnsafeEntries(t *testing.T) {
 				t.Fatal(err)
 			}
 			directory := t.TempDir()
-			_, err := ExtractTaxDocumentArchive(nil, contents.Bytes(), directory)
+			_, err := ExtractTaxDocumentArchive(archiveTestKeyring{}, contents.Bytes(), directory)
 			var archiveErr *ArchiveImportError
 			if !errors.As(err, &archiveErr) || archiveErr.StatusCode != 400 {
 				t.Fatalf("entry %q: error = %v, want ArchiveImportError with status 400", tt.entry, err)
@@ -104,7 +118,7 @@ func TestExtractTaxDocumentArchiveRejectsUnsupportedDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := t.TempDir()
-	_, err := ExtractTaxDocumentArchive(nil, contents.Bytes(), directory)
+	_, err := ExtractTaxDocumentArchive(archiveTestKeyring{}, contents.Bytes(), directory)
 	var archiveErr *ArchiveImportError
 	if !errors.As(err, &archiveErr) || archiveErr.StatusCode != 400 || archiveErr.Message != "Archive contains an unsupported document type." {
 		t.Fatalf("unsupported document: error = %v, want unsupported document ArchiveImportError with status 400", err)
@@ -129,7 +143,7 @@ func TestExtractTaxDocumentArchiveAcceptsNestedEntry(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := ExtractTaxDocumentArchive(nil, contents.Bytes(), t.TempDir())
+	archive, err := ExtractTaxDocumentArchive(archiveTestKeyring{}, contents.Bytes(), t.TempDir())
 	if err != nil {
 		t.Fatalf("extract safe archive: %v", err)
 	}
@@ -139,8 +153,11 @@ func TestExtractTaxDocumentArchiveAcceptsNestedEntry(t *testing.T) {
 	if got := archive.Documents[0].ContentType; got != "application/pdf" {
 		t.Errorf("document.txt content type = %q, want application/pdf", got)
 	}
-	path := filepath.Join(archive.ImportDirectory, "nested", "document.txt")
-	got, err := os.ReadFile(path)
+	path := filepath.Join(archive.ImportDirectory, "nested", "document.txt.enc")
+	if archive.Documents[0].StoragePath != path {
+		t.Errorf("storage path = %q, want %q", archive.Documents[0].StoragePath, path)
+	}
+	got, err := ReadDocument(path, archiveTestKeyring{})
 	if err != nil || string(got) != "%PDF-document" {
 		t.Errorf("read %q: got %q and error %v, want %q and no error", path, got, err, "%PDF-document")
 	}

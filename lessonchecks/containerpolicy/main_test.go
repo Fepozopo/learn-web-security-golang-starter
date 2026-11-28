@@ -12,7 +12,7 @@ COPY attacker-lab ./attacker-lab
 COPY web ./web
 `
 	const suffix = "\nCMD [\"./bearly-secure\"]\n"
-	const pdf = "data/uploads/mystery-shack-tax-exemption.pdf"
+	const pdf = "data/fixtures"
 	tests := []struct {
 		name string
 		copy string
@@ -23,9 +23,9 @@ COPY web ./web
 		{"ownership flag", "COPY --chown=bearly:bearly " + pdf + " " + pdf, true},
 		{"absolute", "COPY " + pdf + " /app/" + pdf, true},
 		{"dot relative source", "COPY ./" + pdf + " " + pdf, true},
-		{"directory destination", "COPY " + pdf + " ./data/uploads/", true},
+		{"directory destination", "COPY " + pdf + " ./data/", true},
 		{"wrong absolute directory", "COPY " + pdf + " /" + pdf, false},
-		{"wrong relative directory", "COPY " + pdf + " uploads/mystery-shack-tax-exemption.pdf", false},
+		{"wrong relative directory", "COPY " + pdf + " uploads/fixtures", false},
 		{"wrong filename", "COPY " + pdf + " ./" + pdf + ".bak", false},
 		{"wrong source", "COPY other.pdf ./" + pdf, false},
 		{"wrong workdir", "WORKDIR /other\nCOPY " + pdf + " " + pdf, false},

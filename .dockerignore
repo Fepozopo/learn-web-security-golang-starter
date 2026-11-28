@@ -26,4 +26,3 @@ data/*.sqlite*
 # Generated documents and runtime uploads
 data/bulk-tax-documents/
 data/uploads/*
-!data/uploads/mystery-shack-tax-exemption.pdf

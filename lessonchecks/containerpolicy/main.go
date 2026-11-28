@@ -31,7 +31,7 @@ func main() {
 		UnprivilegedRuntime:         stagesFound && unprivilegedRuntime(runtimeStage),
 		SensitiveFilesExcluded:      allIgnored(patterns, []string{".env", ".env.local", ".git/config", "tmp/cache", "bearly-secure.log"}),
 		GeneratedDataExcluded:       allIgnored(patterns, []string{"data/bearly-secure.sqlite", "data/bearly-secure.sqlite-wal", "data/bulk-tax-documents/import.zip", "data/uploads/untrusted.pdf"}),
-		RequiredBuildInputsIncluded: allIncluded(patterns, []string{"go.mod", "go.sum", "cmd/server/main.go", "internal/config/config.go", "web/public/styles.css", "attacker-lab/index.html", "data/uploads/mystery-shack-tax-exemption.pdf"}),
+		RequiredBuildInputsIncluded: allIncluded(patterns, []string{"go.mod", "go.sum", "cmd/server/main.go", "internal/config/config.go", "web/public/styles.css", "attacker-lab/index.html", "data/fixtures/mystery-shack-tax-exemption.pdf"}),
 	})
 }
 
@@ -81,7 +81,7 @@ func validRuntimeStage(runtimeStage string) bool {
 		"attacker-lab ./attacker-lab",
 		"web ./web",
 		`cmd ["./bearly-secure"]`,
-	) && copiesRuntimeFile(runtimeStage, "data/uploads/mystery-shack-tax-exemption.pdf") && !strings.Contains(runtimeStage, "copy . .")
+	) && copiesRuntimeFile(runtimeStage, "data/fixtures") && !strings.Contains(runtimeStage, "copy . .")
 }
 
 func copiesRuntimeFile(runtimeStage, filename string) bool {
