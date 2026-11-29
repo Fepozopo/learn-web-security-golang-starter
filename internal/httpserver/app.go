@@ -224,7 +224,12 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 		}
 	})
 
-	dynamicHandler := validateSource(options.AppOrigin, renderer)(dynamicMux)
+	globalRateLimit := fixedWindowRateLimiter(rateLimitOptions{
+		window:  time.Minute,
+		maximum: 100,
+		key:     clientIPKeyWithTrustedProxies(options.TrustedProxyHops),
+	})
+	dynamicHandler := globalRateLimit(validateSource(options.AppOrigin, renderer)(dynamicMux))
 
 	mainMux := http.NewServeMux()
 	mainMux.HandleFunc("GET /health", func(responseWriter http.ResponseWriter, _ *http.Request) {
@@ -239,7 +244,7 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	mainMux.Handle("GET /shipping-widget.html", staticHandler)
 	mainMux.Handle("GET /shipping-widget.js", staticHandler)
 	mainMux.Handle("GET /product-photos/{filename}", staticHandler)
-	mainMux.HandleFunc("POST /integrations/pawpal/webhook", pawPalHandler.Webhook)
+	mainMux.Handle("POST /integrations/pawpal/webhook", globalRateLimit(http.HandlerFunc(pawPalHandler.Webhook)))
 	mainMux.Handle("/", dynamicHandler)
 
 	handler := applyMiddleware(
