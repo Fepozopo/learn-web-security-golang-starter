@@ -141,6 +141,12 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	if err != nil {
 		return nil, err
 	}
+	productRateLimit := fixedWindowRateLimiter(rateLimitOptions{
+		window:  time.Minute,
+		maximum: 30,
+		key:     clientIPKeyWithTrustedProxies(options.TrustedProxyHops),
+	})
+	limitedProducts := productRateLimit(http.HandlerFunc(apiHandler.Products))
 	dynamicMux := http.NewServeMux()
 	dynamicMux.HandleFunc("GET /{$}", storefrontHandler.Storefront)
 	dynamicMux.HandleFunc("GET /search", storefrontHandler.Search)
@@ -149,6 +155,10 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	dynamicMux.HandleFunc("GET /api/orders/{id}", apiHandler.Order)
 	dynamicMux.HandleFunc("GET /api/products", func(responseWriter http.ResponseWriter, request *http.Request) {
 		responseWriter.Header().Set("Access-Control-Allow-Origin", "*")
+		if request.Method == http.MethodGet {
+			limitedProducts.ServeHTTP(responseWriter, request)
+			return
+		}
 		apiHandler.Products(responseWriter, request)
 	})
 	dynamicMux.HandleFunc("OPTIONS /api/products", func(responseWriter http.ResponseWriter, _ *http.Request) {
@@ -230,6 +240,12 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 		key:     clientIPKeyWithTrustedProxies(options.TrustedProxyHops),
 	})
 	dynamicHandler := globalRateLimit(validateSource(options.AppOrigin, renderer)(dynamicMux))
+	publicCORSHandler := http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/products" && (request.Method == http.MethodGet || request.Method == http.MethodHead) {
+			responseWriter.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		dynamicHandler.ServeHTTP(responseWriter, request)
+	})
 
 	mainMux := http.NewServeMux()
 	mainMux.HandleFunc("GET /health", func(responseWriter http.ResponseWriter, _ *http.Request) {
@@ -245,7 +261,7 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	mainMux.Handle("GET /shipping-widget.js", staticHandler)
 	mainMux.Handle("GET /product-photos/{filename}", staticHandler)
 	mainMux.Handle("POST /integrations/pawpal/webhook", globalRateLimit(http.HandlerFunc(pawPalHandler.Webhook)))
-	mainMux.Handle("/", dynamicHandler)
+	mainMux.Handle("/", publicCORSHandler)
 
 	handler := applyMiddleware(
 		mainMux,

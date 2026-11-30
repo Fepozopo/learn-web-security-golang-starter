@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -50,7 +51,7 @@ func TestFixedWindowRateLimiter(t *testing.T) {
 	}
 }
 
-// TestGlobalRateLimit verifies shared dynamic quotas, proxy client selection, and health exemption.
+// TestGlobalRateLimit verifies global and product quotas, proxy client selection, CORS, and route exemptions.
 func TestGlobalRateLimit(t *testing.T) {
 	dir := t.TempDir()
 	db, err := database.Open(t.Context(), filepath.Join(dir, "test.sqlite"))
@@ -95,6 +96,42 @@ func TestGlobalRateLimit(t *testing.T) {
 			t.Fatalf("request %d: status = %d; want %d", i+1, response.Code, http.StatusNotFound)
 		}
 	}
+	for i := 0; i < 30; i++ {
+		response := request(http.MethodGet, "/api/products", "203.0.113.20")
+		if response.Code != http.StatusOK || response.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("product request %d: status = %d, CORS = %q; want 200 and *", i+1, response.Code, response.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+	response := request(http.MethodGet, "/api/products", "198.51.100.1, 203.0.113.20")
+	var body map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("limited product response is not JSON: %v; body = %q", err, response.Body.String())
+	}
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Access-Control-Allow-Origin") != "*" || body["error"] != "Too many requests" {
+		t.Errorf("limited product: status = %d, CORS = %q, error = %q; want 429, *, Too many requests", response.Code, response.Header().Get("Access-Control-Allow-Origin"), body["error"])
+	}
+	for _, tc := range []struct {
+		method, path, forwarded string
+		status                  int
+	}{
+		{http.MethodGet, "/api/products", "203.0.113.21", http.StatusOK},
+		{http.MethodOptions, "/api/products", "203.0.113.20", http.StatusNoContent},
+		{http.MethodHead, "/api/products", "203.0.113.20", http.StatusOK},
+		{http.MethodGet, "/missing", "203.0.113.20", http.StatusNotFound},
+	} {
+		response := request(tc.method, tc.path, tc.forwarded)
+		if response.Code != tc.status {
+			t.Errorf("%s %s from %q: status = %d; want %d", tc.method, tc.path, tc.forwarded, response.Code, tc.status)
+		}
+	}
+	for i := 0; i < 100; i++ {
+		request(http.MethodGet, "/missing", "203.0.113.20")
+	}
+	response = request(http.MethodGet, "/api/products", "203.0.113.20")
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("globally limited product: status = %d, CORS = %q; want 429 and *", response.Code, response.Header().Get("Access-Control-Allow-Origin"))
+	}
+
 	for _, tc := range []struct {
 		method, path, forwarded string
 		status                  int
