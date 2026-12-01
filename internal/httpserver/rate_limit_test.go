@@ -94,6 +94,19 @@ func TestGlobalRateLimit(t *testing.T) {
 		app.Handler.ServeHTTP(response, req)
 		return response
 	}
+	for i := 0; i < 6; i++ {
+		response := request(http.MethodGet, "/search", fmt.Sprintf("203.0.112.%d", i+1))
+		wantStatus := http.StatusOK
+		if i == 5 {
+			wantStatus = http.StatusTooManyRequests
+			if !strings.Contains(response.Body.String(), "Search Is Busy") || !strings.Contains(response.Body.String(), "Try again shortly.") || response.Header().Get("Retry-After") != "1" {
+				t.Errorf("search request %d: headers = %v, body = %q; want busy page and Retry-After 1", i+1, response.Header(), response.Body.String())
+			}
+		}
+		if response.Code != wantStatus || response.Header().Get("RateLimit-Limit") != "5" || response.Header().Get("RateLimit-Remaining") != strconv.Itoa(max(0, 4-i)) || response.Header().Get("RateLimit-Reset") == "" {
+			t.Errorf("search request %d: status = %d, headers = %v; want status %d and search rate-limit headers", i+1, response.Code, response.Header(), wantStatus)
+		}
+	}
 	for i := 0; i < 100; i++ {
 		response := request(http.MethodGet, "/missing", "203.0.113.10")
 		if response.Code != http.StatusNotFound {
