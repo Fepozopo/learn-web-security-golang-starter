@@ -147,6 +147,20 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 		key:     clientIPKeyWithTrustedProxies(options.TrustedProxyHops),
 	})
 	limitedProducts := productRateLimit(http.HandlerFunc(apiHandler.Products))
+	clientKey := clientIPKeyWithTrustedProxies(options.TrustedProxyHops)
+	accountKey := func(request *http.Request) string {
+		email, _ := httpx.FormValue(request, "email")
+		return accounts.NormalizeEmail(email)
+	}
+	limitPage := func(responseWriter http.ResponseWriter, _ *http.Request, _ rateLimitState) {
+		if err := httpx.RespondWithErrorPage(responseWriter, renderer, http.StatusTooManyRequests, "Too Many Requests", "Please try again later."); err != nil {
+			http.Error(responseWriter, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+		}
+	}
+	loginSourceLimit := fixedWindowRateLimiter(rateLimitOptions{window: 15 * time.Minute, maximum: 20, key: clientKey, onLimit: limitPage})
+	loginAccountLimit := fixedWindowRateLimiter(rateLimitOptions{window: 15 * time.Minute, maximum: 5, key: accountKey, onLimit: limitPage})
+	resetSourceLimit := fixedWindowRateLimiter(rateLimitOptions{window: time.Hour, maximum: 10, key: clientKey, onLimit: limitPage})
+	resetAccountLimit := fixedWindowRateLimiter(rateLimitOptions{window: time.Hour, maximum: 3, key: accountKey, onLimit: limitPage})
 	dynamicMux := http.NewServeMux()
 	dynamicMux.HandleFunc("GET /{$}", storefrontHandler.Storefront)
 	dynamicMux.HandleFunc("GET /search", storefrontHandler.Search)
@@ -169,16 +183,16 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	dynamicMux.HandleFunc("GET /api/integrations/warehouse/orders", apiHandler.WarehouseOrders)
 	dynamicMux.Handle("POST /products/{id}/reviews", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(reviewHandler.Create)))
 	dynamicMux.HandleFunc("GET /login", authenticationHandler.LoginPage)
-	dynamicMux.Handle("POST /login", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.Login)))
+	dynamicMux.Handle("POST /login", applyMiddleware(http.HandlerFunc(authenticationHandler.Login), loginSourceLimit, parseForm(options.MaxRequestBodyBytes, renderer), loginAccountLimit))
 	dynamicMux.HandleFunc("GET /login/totp", authenticationHandler.TOTPLoginPage)
-	dynamicMux.Handle("POST /login/totp", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.TOTPLogin)))
+	dynamicMux.Handle("POST /login/totp", applyMiddleware(http.HandlerFunc(authenticationHandler.TOTPLogin), loginSourceLimit, parseForm(options.MaxRequestBodyBytes, renderer)))
 	dynamicMux.HandleFunc("POST /login/totp/cancel", authenticationHandler.CancelTOTPLogin)
 	dynamicMux.HandleFunc("GET /signup", authenticationHandler.SignupPage)
 	dynamicMux.Handle("POST /signup", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.Signup)))
 	dynamicMux.HandleFunc("GET /recover-mfa", authenticationHandler.MFARecoveryPage)
 	dynamicMux.Handle("POST /recover-mfa", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.RecoverMFA)))
 	dynamicMux.HandleFunc("GET /password-reset", authenticationHandler.PasswordResetRequestPage)
-	dynamicMux.Handle("POST /password-reset", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.RequestPasswordReset)))
+	dynamicMux.Handle("POST /password-reset", applyMiddleware(http.HandlerFunc(authenticationHandler.RequestPasswordReset), resetSourceLimit, parseForm(options.MaxRequestBodyBytes, renderer), resetAccountLimit))
 	dynamicMux.HandleFunc("GET /password-reset/{token}", authenticationHandler.PasswordResetPage)
 	dynamicMux.Handle("POST /password-reset/{token}", parseForm(options.MaxRequestBodyBytes, renderer)(http.HandlerFunc(authenticationHandler.ResetPassword)))
 	dynamicMux.HandleFunc("POST /logout", authenticationHandler.Logout)

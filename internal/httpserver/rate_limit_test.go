@@ -2,9 +2,13 @@ package httpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,5 +150,114 @@ func TestGlobalRateLimit(t *testing.T) {
 		if response.Code != tc.status {
 			t.Errorf("%s %s from %q: status = %d; want %d", tc.method, tc.path, tc.forwarded, response.Code, tc.status)
 		}
+	}
+}
+
+// TestAuthenticationRateLimits verifies source and normalized account quotas through the application routes.
+func TestAuthenticationRateLimits(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.Open(t.Context(), filepath.Join(dir, "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.Migrate(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO users (id, email, display_name, role, password_hash) VALUES (1, 'known@example.com', 'User', 'customer', 'unused')`); err != nil {
+		t.Fatal(err)
+	}
+	logger, err := logging.Open(filepath.Join(dir, "test.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	keyring, err := storage.NewKeyring("v1", map[string][32]byte{"v1": {1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(db, logger, Options{
+		AppOrigin: "https://example.com", TrustedProxyHops: 1, MaxUploadBytes: 1024, MaxRequestBodyBytes: 1024,
+		EncryptionKeyring: keyring, DataDirectory: dir,
+		TemplateDirectory: filepath.Join("..", "..", "web", "templates"), PublicDirectory: filepath.Join("..", "..", "web", "public"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	request := func(path, email, ip string) *httptest.ResponseRecorder {
+		form := url.Values{"email": {email}, "password": {"wrong"}}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.RemoteAddr = "192.0.2.1:1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100.1, "+ip)
+		req.Header.Set("Origin", "https://example.com")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		app.Handler.ServeHTTP(response, req)
+		return response
+	}
+	for _, tc := range []struct {
+		path    string
+		limit   int
+		allowed int
+		baseIP  int
+	}{
+		{"/login", 5, http.StatusUnauthorized, 10},
+		{"/password-reset", 3, http.StatusOK, 30},
+	} {
+		t.Run(tc.path+" account", func(t *testing.T) {
+			var limited []*httptest.ResponseRecorder
+			for index, email := range []string{"known@example.com", "unknown@example.com"} {
+				for i := 0; i < tc.limit; i++ {
+					response := request(tc.path, "  "+strings.ToUpper(email)+"  ", fmt.Sprintf("203.0.%d.%d", tc.baseIP+index, i+1))
+					if response.Code != tc.allowed {
+						t.Fatalf("%s attempt %d: status %d, want %d", email, i+1, response.Code, tc.allowed)
+					}
+				}
+				limited = append(limited, request(tc.path, email, fmt.Sprintf("203.0.%d.100", tc.baseIP+index)))
+			}
+			for i, response := range limited {
+				if response.Code != http.StatusTooManyRequests || !strings.Contains(response.Body.String(), "Too Many Requests") || response.Header().Get("RateLimit-Limit") != strconv.Itoa(tc.limit) || response.Header().Get("RateLimit-Remaining") != "0" || response.Header().Get("Retry-After") == "" || response.Header().Get("RateLimit-Reset") == "" {
+					t.Fatalf("limited account %d: status %d, headers %v, body %q", i, response.Code, response.Header(), response.Body.String())
+				}
+			}
+			if limited[0].Body.String() != limited[1].Body.String() {
+				t.Errorf("known and unknown account limit pages differ: %q vs %q", limited[0].Body.String(), limited[1].Body.String())
+			}
+		})
+	}
+	for _, tc := range []struct {
+		path    string
+		maximum int
+		ip      string
+	}{
+		{"/login", 20, "203.0.50.1"}, {"/password-reset", 10, "203.0.51.1"},
+	} {
+		t.Run(tc.path+" source", func(t *testing.T) {
+			for i := 0; i < tc.maximum; i++ {
+				path := tc.path
+				if path == "/login" && i%2 == 1 {
+					path = "/login/totp"
+				}
+				response := request(path, fmt.Sprintf("source-%d@example.com", i), tc.ip)
+				if response.Code == http.StatusTooManyRequests {
+					t.Fatalf("attempt %d unexpectedly limited", i+1)
+				}
+			}
+			response := request(tc.path, "fresh-"+tc.ip+"@example.com", tc.ip)
+			if response.Code != http.StatusTooManyRequests || response.Header().Get("RateLimit-Limit") != strconv.Itoa(tc.maximum) || response.Header().Get("Retry-After") == "" || !strings.Contains(response.Body.String(), "Too Many Requests") {
+				t.Fatalf("source limit: status %d, headers %v, body %q", response.Code, response.Header(), response.Body.String())
+			}
+			accountMaximum := 5
+			if tc.path == "/password-reset" {
+				accountMaximum = 3
+			}
+			for i := 0; i < accountMaximum; i++ {
+				response = request(tc.path, "fresh-"+tc.ip+"@example.com", "203.0.52.1")
+				if response.Code == http.StatusTooManyRequests {
+					t.Fatalf("fresh account attempt %d unexpectedly limited", i+1)
+				}
+			}
+		})
 	}
 }
