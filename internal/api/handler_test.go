@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
 	"github.com/bootdotdev/learn-web-security/internal/database"
+	"github.com/bootdotdev/learn-web-security/internal/logging"
 	"github.com/bootdotdev/learn-web-security/internal/orders"
 )
 
@@ -141,6 +144,118 @@ func TestWarehouseOrdersAuthorization(t *testing.T) {
 				}
 			} else if string(body["orders"]) != "[]" {
 				t.Errorf("key %q: orders = %s, want []", tc.key, body["orders"])
+			}
+		})
+	}
+	var rejectedUsage int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_key_usage JOIN api_keys ON api_keys.id = api_key_usage.api_key_id WHERE api_keys.name IN ('wrong-scope', 'revoked-key')`).Scan(&rejectedUsage); err != nil {
+		t.Fatal(err)
+	}
+	if rejectedUsage != 0 {
+		t.Errorf("rejected keys created %d usage records, want 0", rejectedUsage)
+	}
+}
+
+// TestWarehouseOrdersQuotaError verifies quota storage failures stop the request with an internal error.
+func TestWarehouseOrdersQuotaError(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("warehouse-key"))
+	if _, err := db.ExecContext(ctx, `INSERT INTO api_keys (name, key_hash, scope) VALUES (?, ?, ?); DROP TABLE api_key_usage`, "warehouse", hex.EncodeToString(digest[:]), "orders:read"); err != nil {
+		t.Fatal(err)
+	}
+	logger, err := logging.Open(filepath.Join(t.TempDir(), "app.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	handler := NewHandler(nil, nil, nil, NewStore(db), logger, 0)
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/warehouse/orders", nil)
+	req.Header.Set("X-API-Key", "warehouse-key")
+	response := httptest.NewRecorder()
+	handler.WarehouseOrders(response, req)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("quota storage failure: status = %d, want %d; body = %s", response.Code, http.StatusInternalServerError, response.Body.String())
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body["error"]) == 0 || len(body["orders"]) != 0 {
+		t.Errorf("quota storage failure: body = %s, want JSON error without orders (unmarshal error: %v)", response.Body.String(), err)
+	}
+}
+
+// TestWarehouseOrdersDailyQuota verifies quota responses and renewal at midnight UTC.
+func TestWarehouseOrdersDailyQuota(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("warehouse-key"))
+	if _, err := db.ExecContext(ctx, `INSERT INTO api_keys (name, key_hash, scope) VALUES (?, ?, ?)`, "warehouse", hex.EncodeToString(digest[:]), "orders:read"); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(db)
+	now := time.Date(2026, 1, 2, 23, 59, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	handler := NewHandler(nil, orders.NewStore(db), nil, store, nil, 0)
+	for _, tc := range []struct {
+		name                    string
+		status, used, remaining int
+		reset, retry            string
+	}{
+		{"first", http.StatusOK, 1, 4, "2026-01-03T00:00:00.000Z", ""},
+		{"second", http.StatusOK, 2, 3, "2026-01-03T00:00:00.000Z", ""},
+		{"third", http.StatusOK, 3, 2, "2026-01-03T00:00:00.000Z", ""},
+		{"fourth", http.StatusOK, 4, 1, "2026-01-03T00:00:00.000Z", ""},
+		{"last allowed", http.StatusOK, 5, 0, "2026-01-03T00:00:00.000Z", ""},
+		{"exhausted", http.StatusTooManyRequests, 5, 0, "2026-01-03T00:00:00.000Z", "60"},
+		{"next day", http.StatusOK, 1, 4, "2026-01-04T00:00:00.000Z", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "next day" {
+				now = time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/warehouse/orders", nil)
+			req.Header.Set("X-API-Key", "warehouse-key")
+			response := httptest.NewRecorder()
+			handler.WarehouseOrders(response, req)
+			if response.Code != tc.status {
+				t.Fatalf("%s: status = %d, want %d; body = %s", tc.name, response.Code, tc.status, response.Body.String())
+			}
+			for name, want := range map[string]string{"X-Quota-Limit": "5", "X-Quota-Remaining": strconv.Itoa(tc.remaining), "X-Quota-Reset": tc.reset, "Retry-After": tc.retry} {
+				if got := response.Header().Get(name); got != want {
+					t.Errorf("%s: header %s = %q, want %q", tc.name, name, got, want)
+				}
+			}
+			var body struct {
+				Orders   json.RawMessage `json:"orders"`
+				Quota    QuotaResponse   `json:"quota"`
+				Error    string          `json:"error"`
+				Used     int64           `json:"used"`
+				Limit    int64           `json:"limit"`
+				ResetsAt string          `json:"resets_at"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s: invalid JSON: %v", tc.name, err)
+			}
+			if tc.status == http.StatusOK {
+				want := QuotaResponse{Used: int64(tc.used), Limit: 5, Remaining: int64(tc.remaining), ResetsAt: tc.reset}
+				if body.Quota != want || string(body.Orders) != "[]" {
+					t.Errorf("%s: quota = %+v, orders = %s; want %+v and []", tc.name, body.Quota, body.Orders, want)
+				}
+			} else if body.Error != "Daily API-key quota exhausted" || body.Used != 5 || body.Limit != 5 || body.ResetsAt != tc.reset || body.Orders != nil {
+				t.Errorf("%s: exhausted response = %s, want quota error without orders", tc.name, response.Body.String())
 			}
 		})
 	}

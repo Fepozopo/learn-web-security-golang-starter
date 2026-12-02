@@ -132,7 +132,7 @@ func publicOrder(order orders.Order) orderResponse {
 	return orderResponse{ID: order.ID, Status: order.Status, TotalCents: order.TotalCents, CreatedAt: order.CreatedAt}
 }
 
-// WarehouseOrders returns warehouse orders to clients with an active orders:read API key.
+// WarehouseOrders returns warehouse orders to clients with an active orders:read API key and available daily quota.
 func (handler *Handler) WarehouseOrders(responseWriter http.ResponseWriter, request *http.Request) {
 	key, found, err := handler.apiStore.FindKey(request.Context(), request.Header.Get("X-API-Key"))
 	if err != nil {
@@ -145,6 +145,16 @@ func (handler *Handler) WarehouseOrders(responseWriter http.ResponseWriter, requ
 	}
 	if key.Scope != "orders:read" {
 		httpx.RespondWithJSON(responseWriter, http.StatusForbidden, map[string]string{"error": "API key lacks orders:read scope"})
+		return
+	}
+	quota, err := handler.apiStore.ConsumeQuota(request.Context(), key.ID)
+	if err != nil {
+		handler.internalError(responseWriter, request, err)
+		return
+	}
+	SetQuotaHeaders(responseWriter, quota)
+	if !quota.Allowed {
+		RespondWithQuotaExhausted(responseWriter, quota)
 		return
 	}
 	orders, err := handler.orderStore.ListAll(request.Context())
@@ -161,6 +171,7 @@ func (handler *Handler) WarehouseOrders(responseWriter http.ResponseWriter, requ
 	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{
 		"integration": "Warehouse Fulfillment Integration",
 		"orders":      responses,
+		"quota":       ToQuotaResponse(quota),
 	})
 }
 
