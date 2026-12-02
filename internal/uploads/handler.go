@@ -159,6 +159,7 @@ func (handler *Handler) ImportedDownload(responseWriter http.ResponseWriter, req
 
 var errUploadTooLarge = errors.New("document upload is too large")
 
+// readUpload reads one document within the configured file size limit.
 func (handler *Handler) readUpload(responseWriter http.ResponseWriter, request *http.Request) ([]byte, string, error) {
 	request.Body = http.MaxBytesReader(responseWriter, request.Body, handler.maxUploadBytes+1024*1024)
 	if err := request.ParseMultipartForm(handler.maxUploadBytes); err != nil {
@@ -167,9 +168,10 @@ func (handler *Handler) readUpload(responseWriter http.ResponseWriter, request *
 		}
 		return nil, "", err
 	}
+	defer request.MultipartForm.RemoveAll()
 	files := request.MultipartForm.File["document"]
-	if len(files) == 0 {
-		return nil, "", errors.New("missing document upload")
+	if len(request.MultipartForm.File) != 1 || len(files) != 1 {
+		return nil, "", errors.New("expected one document upload")
 	}
 	file, err := files[0].Open()
 	if err != nil {

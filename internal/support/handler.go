@@ -221,6 +221,7 @@ func (handler *Handler) requireSupportWithReturnTo(responseWriter http.ResponseW
 
 var errArchiveTooLarge = errors.New("archive upload is too large")
 
+// readArchive reads one archive within the configured file size limit.
 func (handler *Handler) readArchive(responseWriter http.ResponseWriter, request *http.Request) ([]byte, error) {
 	request.Body = http.MaxBytesReader(responseWriter, request.Body, handler.maxUploadBytes+1024*1024)
 	if err := request.ParseMultipartForm(handler.maxUploadBytes); err != nil {
@@ -229,9 +230,10 @@ func (handler *Handler) readArchive(responseWriter http.ResponseWriter, request 
 		}
 		return nil, fmt.Errorf("parse archive upload: %w", err)
 	}
+	defer request.MultipartForm.RemoveAll()
 	files := request.MultipartForm.File["archive"]
-	if len(files) == 0 {
-		return nil, errors.New("missing archive upload")
+	if len(request.MultipartForm.File) != 1 || len(files) != 1 {
+		return nil, errors.New("expected one archive upload")
 	}
 	file, err := files[0].Open()
 	if err != nil {
