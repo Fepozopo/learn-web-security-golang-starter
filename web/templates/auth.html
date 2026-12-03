@@ -1,223 +1,233 @@
 {{define "login"}}{{template "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Log In</h1>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end -}}
 </div>
 <form method="post" action="/login" class="auth-form">
-  <input name="returnTo" type="hidden" value="{{.ReturnTo}}" />
-  <label
-    >Email<input
-      name="email"
-      type="email"
-      autocomplete="username"
-      required
-      autofocus
-  /></label>
-  <label
-    >Password<input
-      name="password"
-      type="password"
-      autocomplete="current-password"
-      maxlength="128"
-      required
-  /></label>
-  <button type="submit">Log in</button>
+    <input name="returnTo" type="hidden" value="{{.ReturnTo}}" />
+    <label
+        >Email<input
+            name="email"
+            type="email"
+            autocomplete="username"
+            required
+            autofocus
+    /></label>
+    <label
+        >Password<input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            maxlength="128"
+            required
+    /></label>
+    <button type="submit">Log in</button>
 </form>
 <p class="auth-link">New here? <a href="/signup">Create an account</a>.</p>
 <p class="auth-link"><a href="/password-reset">Forgot your password?</a></p>
 <p class="auth-link">
-  <a href="/recover-mfa">Lost access to your authenticator app?</a>
+    <a href="/recover-mfa">Lost access to your authenticator app?</a>
 </p>
 <p class="auth-link">
-  <a href="/auth/passkey?returnTo={{urlquery .ReturnTo}}"
-    >Sign in with passkey instead</a
-  >.
+    <a href="/auth/passkey?returnTo={{urlquery .ReturnTo}}"
+        >Sign in with passkey instead</a
+    >.
 </p>
 {{template "document-end" .}}{{end}} {{define "signup"}}{{template
 "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Create Account</h1>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end -}}
 </div>
 <form method="post" action="/signup" class="auth-form">
-  <label
-    >Name<input
-      name="displayName"
-      type="text"
-      autocomplete="name"
-      required
-      autofocus
-  /></label>
-  <label
-    >Email<input name="email" type="email" autocomplete="email" required
-  /></label>
-  <label
-    >Password<input
-      name="password"
-      type="password"
-      autocomplete="new-password"
-      minlength="8"
-      maxlength="128"
-      required
-  /></label>
-  <button type="submit">Create account</button>
+    <label
+        >Name<input
+            name="displayName"
+            type="text"
+            autocomplete="name"
+            required
+            autofocus
+    /></label>
+    <label
+        >Email<input name="email" type="email" autocomplete="email" required
+    /></label>
+    <label
+        >Password<input
+            name="password"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            maxlength="128"
+            required
+    /></label>
+    <label hidden>
+        Leave this field blank
+        <input
+            name="companyWebsite"
+            type="text"
+            tabindex="-1"
+            autocomplete="off"
+        />
+    </label>
+    <button type="submit">Create account</button>
 </form>
 <p class="auth-link">Already have an account? <a href="/login">Log in</a>.</p>
 {{template "document-end" .}}{{end}} {{define "bot-blocked"}}{{template
 "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a><a href="/login">Log in</a>
+    <a class="brand-link" href="/">Bearly Secure</a><a href="/login">Log in</a>
 </nav>
 <h1>{{.Heading}}</h1>
 <p class="page-action"><a href="/signup">Try creating an account again</a></p>
 {{template "document-end" .}}{{end}} {{define "totp-login"}}{{template
 "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Two-Step Verification</h1>
 <p class="subtitle">Enter the 6-digit code from your authenticator app.</p>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end -}}
 </div>
 <form method="post" action="/login/totp" class="auth-form">
-  <input name="returnTo" type="hidden" value="{{.ReturnTo}}" />
-  <label
-    >Authenticator code<input
-      name="mfaCode"
-      type="text"
-      inputmode="numeric"
-      autocomplete="one-time-code"
-      required
-      autofocus
-  /></label>
-  <button type="submit">Verify code</button>
+    <input name="returnTo" type="hidden" value="{{.ReturnTo}}" />
+    <label
+        >Authenticator code<input
+            name="mfaCode"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            required
+            autofocus
+    /></label>
+    <button type="submit">Verify code</button>
 </form>
 <form method="post" action="/login/totp/cancel" class="auth-link">
-  <button type="submit" class="auth-link-button">Back to login</button>
+    <button type="submit" class="auth-link-button">Back to login</button>
 </form>
 <p class="auth-link"><a href="/recover-mfa">Use a backup code</a></p>
 {{template "document-end" .}}{{end}} {{define "mfa-recovery"}}{{template
 "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Use a Backup Code</h1>
 <p class="subtitle">
-  Using a backup code turns off two-step verification and invalidates any
-  remaining codes.
+    Using a backup code turns off two-step verification and invalidates any
+    remaining codes.
 </p>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end -}}
 </div>
 <form method="post" action="/recover-mfa" class="auth-form">
-  <label
-    >Email<input
-      name="email"
-      type="email"
-      autocomplete="username"
-      required
-      autofocus
-  /></label>
-  <label
-    >Password<input
-      name="password"
-      type="password"
-      autocomplete="current-password"
-      maxlength="128"
-      required
-  /></label>
-  <label
-    >Backup code<input
-      name="backupCode"
-      type="text"
-      autocomplete="one-time-code"
-      required
-  /></label>
-  <button type="submit">Recover account</button>
+    <label
+        >Email<input
+            name="email"
+            type="email"
+            autocomplete="username"
+            required
+            autofocus
+    /></label>
+    <label
+        >Password<input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            maxlength="128"
+            required
+    /></label>
+    <label
+        >Backup code<input
+            name="backupCode"
+            type="text"
+            autocomplete="one-time-code"
+            required
+    /></label>
+    <button type="submit">Recover account</button>
 </form>
 <p class="auth-link"><a href="/login">Back to login</a></p>
 {{template "document-end" .}}{{end}} {{define
 "password-reset-request"}}{{template "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Reset Password</h1>
 <p class="subtitle">
-  Enter your email address and Bear Mail will send a reset link.
+    Enter your email address and Bear Mail will send a reset link.
 </p>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end}}{{if .ShowConfirmation}}
-  <p class="confirmation">
-    If an account exists for that email, Bear Mail will send a reset link shortly.
-  </p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end}}{{if .ShowConfirmation}}
+    <p class="confirmation">
+        If an account exists for that email, Bear Mail will send a reset link
+        shortly.
+    </p>
+    {{end -}}
 </div>
 <form method="post" action="/password-reset" class="auth-form">
-  <label
-    >Email<input
-      name="email"
-      type="email"
-      autocomplete="email"
-      required
-      autofocus
-  /></label>
-  <button type="submit">Send reset link</button>
+    <label
+        >Email<input
+            name="email"
+            type="email"
+            autocomplete="email"
+            required
+            autofocus
+    /></label>
+    <button type="submit">Send reset link</button>
 </form>
 <p class="auth-link"><a href="/login">Back to login</a></p>
 {{template "document-end" .}}{{end}} {{define "password-reset"}}{{template
 "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1 class="auth-heading">Choose New Password</h1>
 <div class="form-message auth-message" aria-live="polite">
-  {{- if .Error}}
-  <p class="error">{{.Error}}</p>
-  {{end -}}
+    {{- if .Error}}
+    <p class="error">{{.Error}}</p>
+    {{end -}}
 </div>
 <form
-  method="post"
-  action="/password-reset/{{urlquery .Token}}"
-  class="auth-form"
+    method="post"
+    action="/password-reset/{{urlquery .Token}}"
+    class="auth-form"
 >
-  <label
-    >New password<input
-      name="password"
-      type="password"
-      autocomplete="new-password"
-      minlength="8"
-      maxlength="128"
-      required
-      autofocus
-  /></label>
-  <button type="submit">Reset password</button>
+    <label
+        >New password<input
+            name="password"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            maxlength="128"
+            required
+            autofocus
+    /></label>
+    <button type="submit">Reset password</button>
 </form>
 <p class="auth-link"><a href="/login">Back to login</a></p>
 {{template "document-end" .}}{{end}} {{define
 "password-reset-complete"}}{{template "document-start" .}}
 <nav class="page-nav" aria-label="Primary">
-  <a class="brand-link" href="/">Bearly Secure</a>
+    <a class="brand-link" href="/">Bearly Secure</a>
 </nav>
 <h1>Password Reset Complete</h1>
 <p class="subtitle">
-  The password for <strong>{{.Email}}</strong> has been changed.
+    The password for <strong>{{.Email}}</strong> has been changed.
 </p>
 <p class="auth-link"><a href="/login">Log in with the new password</a></p>
 {{template "document-end" .}}{{end}}

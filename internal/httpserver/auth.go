@@ -13,6 +13,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/auth/passwords"
 	"github.com/bootdotdev/learn-web-security/internal/auth/returnto"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
+	"github.com/bootdotdev/learn-web-security/internal/botdetection"
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
 	"github.com/bootdotdev/learn-web-security/internal/templates"
@@ -164,6 +165,7 @@ func (handler *authHandler) SignupPage(responseWriter http.ResponseWriter, reque
 	}
 }
 
+// Signup creates a customer account and session for a request allowed by the bot-risk policy.
 func (handler *authHandler) Signup(responseWriter http.ResponseWriter, request *http.Request) {
 	_, current, err := sessions.Current(request, handler.accounts)
 	if err != nil {
@@ -172,6 +174,10 @@ func (handler *authHandler) Signup(responseWriter http.ResponseWriter, request *
 	}
 	if current {
 		http.Redirect(responseWriter, request, "/account", http.StatusFound)
+		return
+	}
+
+	if botdetection.ProtectSignup(responseWriter, request, handler.renderer) {
 		return
 	}
 
