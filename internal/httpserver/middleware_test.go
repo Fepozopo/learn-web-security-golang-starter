@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,78 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/templates"
 )
+
+// TestLoadShedderValidation verifies invalid limits panic at construction time.
+func TestLoadShedderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cap, retry int
+	}{
+		{"zero cap", 0, 1}, {"negative cap", -1, 1},
+		{"zero retry", 1, 0}, {"negative retry", 1, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("LoadShedder(%d, %d) did not panic", tc.cap, tc.retry)
+				}
+			}()
+			LoadShedder(tc.cap, tc.retry)
+		})
+	}
+}
+
+// TestLoadShedder checks shared capacity, overload responses, and capacity release.
+func TestLoadShedder(t *testing.T) {
+	shedder := LoadShedder(1, 3)
+	called := 0
+	second := shedder(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	var rejected *httptest.ResponseRecorder
+	first := shedder(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rejected = httptest.NewRecorder()
+		second.ServeHTTP(rejected, httptest.NewRequest(http.MethodGet, "/second", nil))
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	accepted := httptest.NewRecorder()
+	first.ServeHTTP(accepted, httptest.NewRequest(http.MethodGet, "/first", nil))
+	if accepted.Code != http.StatusAccepted || accepted.Header().Get("X-In-Flight-Limit") != "1" {
+		t.Errorf("accepted request: status = %d, headers = %v; want 202 and limit 1", accepted.Code, accepted.Header())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rejected.Body.Bytes(), &body); err != nil {
+		t.Fatalf("rejected response JSON: %v; body = %q", err, rejected.Body.String())
+	}
+	if rejected.Code != http.StatusServiceUnavailable || rejected.Header().Get("X-In-Flight-Limit") != "1" || rejected.Header().Get("Retry-After") != "3" || rejected.Header().Get("Content-Type") != "application/json" || body["error"] != "Service is at capacity" || called != 0 {
+		t.Errorf("rejected request: status = %d, headers = %v, body = %v, calls = %d; want 503, limit 1, retry 3, JSON capacity error, and no calls", rejected.Code, rejected.Header(), body, called)
+	}
+	response := httptest.NewRecorder()
+	second.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/second", nil))
+	if response.Code != http.StatusNoContent || response.Header().Get("X-In-Flight-Limit") != "1" || called != 1 {
+		t.Errorf("after completion: status = %d, headers = %v, calls = %d; want 204, limit 1, and one call", response.Code, response.Header(), called)
+	}
+}
+
+// TestLoadShedderPanic verifies a panicking handler does not retain capacity.
+func TestLoadShedderPanic(t *testing.T) {
+	shedder := LoadShedder(1, 1)
+	panicking := shedder(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("handler panic") }))
+	func() {
+		defer func() {
+			if got := recover(); got != "handler panic" {
+				t.Errorf("panic = %v; want handler panic", got)
+			}
+		}()
+		panicking.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}()
+	response := httptest.NewRecorder()
+	shedder(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusNoContent {
+		t.Errorf("after panic: status = %d; want 204", response.Code)
+	}
+}
 
 // TestSecurityHeaders checks the baseline, nonce propagation, and response forwarding.
 func TestSecurityHeaders(t *testing.T) {

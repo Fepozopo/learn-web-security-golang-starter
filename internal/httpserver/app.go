@@ -248,7 +248,8 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 		maximum: 100,
 		key:     clientIPKeyWithTrustedProxies(options.TrustedProxyHops),
 	})
-	dynamicHandler := globalRateLimit(validateSource(options.AppOrigin, renderer)(dynamicMux))
+	loadShedder := LoadShedder(50, 1)
+	dynamicHandler := loadShedder(globalRateLimit(validateSource(options.AppOrigin, renderer)(dynamicMux)))
 	publicCORSHandler := http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/api/products" && (request.Method == http.MethodGet || request.Method == http.MethodHead) {
 			responseWriter.Header().Set("Access-Control-Allow-Origin", "*")
@@ -269,7 +270,7 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	mainMux.Handle("GET /shipping-widget.html", staticHandler)
 	mainMux.Handle("GET /shipping-widget.js", staticHandler)
 	mainMux.Handle("GET /product-photos/{filename}", staticHandler)
-	mainMux.Handle("POST /integrations/pawpal/webhook", globalRateLimit(http.HandlerFunc(pawPalHandler.Webhook)))
+	mainMux.Handle("POST /integrations/pawpal/webhook", loadShedder(globalRateLimit(http.HandlerFunc(pawPalHandler.Webhook))))
 	mainMux.Handle("/", publicCORSHandler)
 
 	handler := applyMiddleware(

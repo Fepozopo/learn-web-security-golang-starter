@@ -163,6 +163,13 @@ func TestGlobalRateLimit(t *testing.T) {
 		if response.Code != tc.status {
 			t.Errorf("%s %s from %q: status = %d; want %d", tc.method, tc.path, tc.forwarded, response.Code, tc.status)
 		}
+		wantLimit := "50"
+		if tc.path == "/health" || tc.path == "/styles.css" {
+			wantLimit = ""
+		}
+		if got := response.Header().Get("X-In-Flight-Limit"); got != wantLimit {
+			t.Errorf("%s %s: X-In-Flight-Limit = %q; want %q", tc.method, tc.path, got, wantLimit)
+		}
 	}
 }
 
