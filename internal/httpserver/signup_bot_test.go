@@ -41,7 +41,7 @@ func TestSignupBotPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := accounts.NewStore(db)
-			handler := newAuthHandler(store, mfa.NewStore(db, nil), nil, renderer, nil, "")
+			handler := newAuthHandler(store, mfa.NewStore(db, nil), nil, renderer, nil, "", 0)
 			form := url.Values{"email": {email}, "displayName": {"Test User"}, "password": {"password123"}, "companyWebsite": {tc.honeypot}}
 			req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

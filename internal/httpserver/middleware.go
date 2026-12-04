@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
@@ -28,6 +30,19 @@ func applyMiddleware(handler http.Handler, middlewareChain ...middleware) http.H
 		handler = currentMiddleware(handler)
 	}
 	return handler
+}
+
+// requestIDContextKey identifies the server-generated UUID in a request context.
+type requestIDContextKey struct{}
+
+// requestID assigns a fresh UUID to each request and exposes it in the response header.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		id := uuid.NewV4()
+		responseWriter.Header().Set("X-Request-ID", id.String())
+		ctx := context.WithValue(request.Context(), requestIDContextKey{}, id)
+		next.ServeHTTP(responseWriter, request.WithContext(ctx))
+	})
 }
 
 // securityHeaders sets browser security policies and provides a fresh CSP nonce to the next handler.

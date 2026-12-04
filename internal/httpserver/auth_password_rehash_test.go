@@ -123,7 +123,7 @@ func TestPasswordRehashHandlers(t *testing.T) {
 					t.Fatalf("create failing update trigger: %v", err)
 				}
 			}
-			handler := newAuthHandler(accountStore, mfaStore, nil, renderer, logger, "https://example.com")
+			handler := newAuthHandler(accountStore, mfaStore, nil, renderer, logger, "https://example.com", 0)
 			submittedCode := backupCode
 			if tc.invalidBackup {
 				submittedCode = "invalid"
