@@ -101,6 +101,56 @@ func TestAuthenticationEventCorrelation(t *testing.T) {
 					}
 				})
 			}
+			// The earlier successful login must not contribute to the failed-login threshold.
+			for _, tc := range []struct {
+				path, email, password, signal string
+				userID                        any
+				window                        float64
+			}{
+				{"/login", "user@example.com", "wrong", "", nil, 0},
+				{"/login", "user@example.com", "wrong", "failed_logins", float64(user.ID), 300},
+				{"/password-reset", "missing@example.com", "", "password_reset_requests", nil, 600},
+			} {
+				form := url.Values{"email": {tc.email}, "password": {tc.password}}
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(form.Encode()))
+				req.RemoteAddr = "192.0.2.10:1234"
+				req.Header.Set("Origin", "https://example.com")
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("X-Forwarded-For", "203.0.113.4, 198.51.100.7")
+				before, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response := httptest.NewRecorder()
+				app.Handler.ServeHTTP(response, req)
+				data, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var alerts []map[string]any
+				for _, line := range strings.Split(strings.TrimSpace(string(data[len(before):])), "\n") {
+					var entry map[string]any
+					if err := json.Unmarshal([]byte(line), &entry); err != nil {
+						t.Fatal(err)
+					}
+					if entry["event"] == "security_alert" {
+						alerts = append(alerts, entry)
+					}
+				}
+				if tc.signal == "" {
+					if len(alerts) != 0 {
+						t.Errorf("%s: alerts = %#v; want none before threshold", tc.path, alerts)
+					}
+					continue
+				}
+				if len(alerts) != 1 {
+					t.Fatalf("%s: alerts = %#v; want one %s alert", tc.path, alerts, tc.signal)
+				}
+				alert := alerts[0]
+				if alert["signal"] != tc.signal || alert["requestId"] != response.Header().Get("X-Request-ID") || alert["sourceIp"] != proxy.source || alert["userId"] != tc.userID || alert["threshold"] != float64(3) || alert["windowSeconds"] != tc.window || alert["outcome"] != "threshold_crossed" {
+					t.Errorf("%s: alert = %#v; want signal %q, source %q, user %v, threshold 3, window %v and matching request ID", tc.path, alert, tc.signal, proxy.source, tc.userID, tc.window)
+				}
+			}
 			for _, tc := range []struct {
 				method, path string
 				status       int

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 	"uuid"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/botdetection"
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
+	"github.com/bootdotdev/learn-web-security/internal/observability"
 	"github.com/bootdotdev/learn-web-security/internal/templates"
 )
 
@@ -36,6 +38,8 @@ type authHandler struct {
 	logger           *logging.Logger
 	mfa              *mfa.Store
 	passwordResets   *passwordreset.Store
+	failedLogins     *observability.AuthAlertThreshold
+	resetRequests    *observability.AuthAlertThreshold
 	appOrigin        string
 	trustedProxyHops int
 }
@@ -48,6 +52,8 @@ func newAuthHandler(accountStore *accounts.Store, mfaStore *mfa.Store, passwordR
 		logger:           logger,
 		mfa:              mfaStore,
 		passwordResets:   passwordResetStore,
+		failedLogins:     observability.NewAuthAlertThreshold("failed_logins", 3, 5*time.Minute, logger),
+		resetRequests:    observability.NewAuthAlertThreshold("password_reset_requests", 3, 10*time.Minute, logger),
 		appOrigin:        appOrigin,
 		trustedProxyHops: trustedProxyHops,
 	}
@@ -91,6 +97,7 @@ func (handler *authHandler) Login(responseWriter http.ResponseWriter, request *h
 	if !found || !passwords.Verify(password, user.PasswordHash) {
 		handler.logAuthenticationEvent(request, "login_attempt", map[string]any{
 			"email":         email,
+			"userId":        nullableUserID(user, found),
 			"success":       false,
 			"failureReason": loginFailureReason(found),
 			"returnTo":      returnTo,
@@ -321,11 +328,12 @@ func (handler *authHandler) internalError(responseWriter http.ResponseWriter, re
 	}
 }
 
-// logAuthenticationEvent records the event fields alongside request correlation and outcome metadata.
+// logAuthenticationEvent records correlated authentication events and tracks failed logins and reset requests for alerts.
 func (handler *authHandler) logAuthenticationEvent(request *http.Request, eventName string, fields map[string]any) {
 	id, _ := request.Context().Value(requestIDContextKey{}).(uuid.UUID)
 	fields["requestId"] = id.String()
-	fields["sourceIp"] = clientIPKeyWithTrustedProxies(handler.trustedProxyHops)(request)
+	sourceIP := clientIPKeyWithTrustedProxies(handler.trustedProxyHops)(request)
+	fields["sourceIp"] = sourceIP
 	if _, provided := fields["userId"]; !provided {
 		fields["userId"] = nil
 	}
@@ -334,6 +342,14 @@ func (handler *authHandler) logAuthenticationEvent(request *http.Request, eventN
 		fields["outcome"] = "success"
 	}
 	_ = handler.logger.Event(eventName, fields)
+	switch eventName {
+	case "login_attempt":
+		if fields["outcome"] == "failure" {
+			handler.failedLogins.Record(id, sourceIP, fields["userId"])
+		}
+	case "password_reset_request":
+		handler.resetRequests.Record(id, sourceIP, fields["userId"])
+	}
 }
 
 // safeReturnTo returns the requested path when allowed, or the home path otherwise.
