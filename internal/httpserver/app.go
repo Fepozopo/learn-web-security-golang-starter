@@ -258,6 +258,12 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 	})
 
 	mainMux := http.NewServeMux()
+	mainMux.HandleFunc("GET /.well-known/security.txt", func(responseWriter http.ResponseWriter, _ *http.Request) {
+		const expirationDays = 180
+		expires := time.Now().UTC().AddDate(0, 0, expirationDays).Format(time.RFC3339)
+		responseWriter.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintf(responseWriter, "Contact: mailto:security@bearlysecure.example\nPolicy: https://bearlysecure.example/security-policy\nExpires: %s\n", expires)
+	})
 	mainMux.HandleFunc("GET /health", func(responseWriter http.ResponseWriter, _ *http.Request) {
 		httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "app": "bearly-secure"})
 	})
